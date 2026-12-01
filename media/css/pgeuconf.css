@@ -99,7 +99,9 @@ table.pageform {
 table.pageform tr {
    vertical-align: top;
 }
-table.pageform input[type=text],textarea,select {
+table.pageform input[type=text],
+table.pageform textarea,
+table.pageform select {
    width: 500px;
 }
 table.versiontable {
