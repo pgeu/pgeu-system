@@ -41,6 +41,11 @@ form input[type=submit],
 form button[type=submit] {
    min-width: 220px;
 }
+div.regleft input,
+div.regleft select,
+div.regleft textarea {
+    width: 500px;
+}
 
 /* Regisration confirm */
 table.invoiceconfirmtbl {
