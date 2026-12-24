@@ -43,16 +43,20 @@ class Command(ReloadCommand):
             curs.execute("SET application_name = 'pgeu scheduled job runner'")
 
         while True:
+            self.eat_notifications()
             if get_config().hold_all_jobs:
                 self.stderr.write("All jobs are being held, sleeping for 10 minutes and then reconsidering")
-                self.eat_notifications()
-                select.select([connection.connection], [], [], 600)
+                self.wait_for_notification(600)
                 continue
 
             self.run_pending_jobs()
 
             # Find when the next job runs, and sleep until then
-            nextjob = ScheduledJob.objects.only('nextrun').filter(enabled=True).order_by('nextrun')[0]
+            nextjob = ScheduledJob.objects.only('nextrun').filter(enabled=True, nextrun__isnull=False).order_by('nextrun').first()
+            if nextjob is None:
+                self.stderr.write("No enabled jobs have a next run, waiting for a change")
+                self.wait_for_notification(600)
+                continue
             # Find seconds until next job. Add one second to make sure we don't end up in a tight loop due
             # to time roundoff.
             secondsuntil = int((nextjob.nextrun - timezone.now()).total_seconds() + 1)
@@ -64,13 +68,16 @@ class Command(ReloadCommand):
                 # This sleep is done while listening for PostgreSQL NOTIFY in case a job is
                 # being rescheduled from the web interface (or elsewhere in the system).
 
-                # First eat any existing notifications
-                self.eat_notifications()
-
-                # Then wait for either the number of seconds specified or until something
+                # Wait for either the number of seconds specified or until something
                 # shows up on our connection. That is normally the result of a NOTIFY, so
                 # we don't bother checking what it is, and just continue in the next loop.
-                select.select([connection.connection], [], [], secondsuntil)
+                self.wait_for_notification(secondsuntil)
+
+    def wait_for_notification(self, timeout):
+        # A query may already have read a notification off the socket and into psycopg's buffer.
+        db_connection = connection.connection
+        if not db_connection.notifies:
+            select.select([db_connection], [], [], timeout)
 
     def eat_notifications(self):
         connection.connection.poll()
