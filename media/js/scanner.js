@@ -364,6 +364,9 @@ $(function() {
                 }
                 if (data['regs'].length > 1) {
                     $('#selectUserBody').empty();
+                    if (data.truncated) {
+                        $('#selectUserBody').append($('<p>').text('More matches exist. Enter more of the name to narrow the results.'));
+                    }
                     $.each(data['regs'], function(i, o) {
                         $('#selectUserBody').append($('<button class="btn btn-block" />')
                                                     .text(o.name)

@@ -9,6 +9,7 @@ from django.utils.html import escape
 from django.utils import timezone
 import django.db.models
 from django.db import transaction
+from django.db.models import Count, Q, prefetch_related_objects
 
 from postgresqleu.confsponsor.models import ScannedAttendee
 from .models import Conference
@@ -190,7 +191,14 @@ class ConferenceRegistrationForm(forms.ModelForm):
 
         # Check that the new selection is available by doing a count
         # We only look at the things that have been *added*
-        for option in set(newval).difference(oldval):
+        selected = set(newval)
+        added = selected.difference(oldval)
+        limited = ConferenceAdditionalOption.objects.filter(pk__in=[option.pk for option in added if option.maxcount > 0]).order_by()
+        registrations = dict(limited.values('pk').annotate(total=Count('conferenceregistration')).values_list('pk', 'total'))
+        pending = dict(limited.values('pk').annotate(
+            total=Count('pendingadditionalorder', filter=Q(pendingadditionalorder__payconfirmedat__isnull=True)),
+        ).values_list('pk', 'total'))
+        for option in added:
             if option.maxcount == -1:
                 raise forms.ValidationError("The option \"%s\" is currently not available." % option.name)
             if option.maxcount > 0:
@@ -199,14 +207,15 @@ class ConferenceRegistrationForm(forms.ModelForm):
                 # the sets above means we only check this when *this*
                 # registration doesn't have the option, and thus the count
                 # will always increase by one if we save this.
-                current_count = option.conferenceregistration_set.count() + option.pendingadditionalorder_set.filter(payconfirmedat__isnull=True).count()
+                current_count = registrations[option.pk] + pending[option.pk]
                 if current_count + 1 > option.maxcount:
                     raise forms.ValidationError("The option \"%s\" is no longer available due to too many signups." % option.name)
 
+        prefetch_related_objects(newval, 'mutually_exclusive')
         for option in newval:
             # Check if something mutually exclusive is included
             for x in option.mutually_exclusive.all():
-                if x in newval:
+                if x in selected:
                     raise forms.ValidationError('The option "%s" cannot be ordered at the same time as "%s".' % (option.name, x.name))
 
         # Check if the registration has been confirmed

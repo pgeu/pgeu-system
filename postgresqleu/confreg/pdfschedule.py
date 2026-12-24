@@ -9,6 +9,7 @@ from django.conf import settings
 
 from datetime import timedelta
 from collections import defaultdict
+from xml.sax.saxutils import escape
 import copy
 
 from reportlab.pdfgen.canvas import Canvas
@@ -67,7 +68,7 @@ def build_linear_pdf_schedule(conference, room, tracks, day, colored, pagesize, 
     if day:
         q = q & Q(starttime__range=(day.day, day.day + timedelta(days=1)))
 
-    sessions = ConferenceSession.objects.select_related('track', 'room').filter(q).order_by('starttime')
+    sessions = ConferenceSession.objects.select_related('track', 'room').prefetch_related('speaker').filter(q).order_by('starttime')
 
     (width, height, canvas, resp) = _setup_canvas(pagesize, orientation)
 
@@ -128,7 +129,7 @@ def build_linear_pdf_schedule(conference, room, tracks, day, colored, pagesize, 
             # Just add a blank row for cross schedule things, so we get the time on there
             tbldata.extend([(tstr, '')])
         else:
-            tbldata.extend([(tstr, (Paragraph(s.title, st_title), Paragraph("<i>%s</i>" % s.speaker_list, st_speakers)))])
+            tbldata.extend([(tstr, (Paragraph(escape(s.title), st_title), Paragraph("<i>%s</i>" % escape(s.speaker_list), st_speakers)))])
             if colored and s.track and s.track.color:
                 tblstyle.append(('BACKGROUND', (1, len(tbldata) - 1), (1, len(tbldata) - 1), s.track.color), )
 
@@ -147,7 +148,8 @@ def build_complete_pdf_schedule(conference, tracks, day, colored, pagesize, orie
     if day:
         q = q & Q(starttime__range=(day.day, day.day + timedelta(days=1)))
 
-    sessions = list(ConferenceSession.objects.select_related('track', 'room').filter(q).order_by('starttime', 'room__sortkey', 'room__roomname'))
+    sessions = list(ConferenceSession.objects.select_related('track', 'room').prefetch_related('speaker')
+                    .filter(q).order_by('starttime', 'room__sortkey', 'room__roomname'))
 
     (width, height, canvas, resp) = _setup_canvas(pagesize, orientation)
 
@@ -290,7 +292,7 @@ def build_complete_pdf_schedule(conference, tracks, day, colored, pagesize, orie
                         if fwidth < thisroomwidth - tswidth - mm(2):
                             # Fits now!
                             canvas.setFont("DejaVu Serif", 8)
-                            p = Paragraph(t, timestampstyle)
+                            p = Paragraph(escape(t), timestampstyle)
                             (paw, pah) = p.wrap(thisroomwidth - tswidth - mm(2), timestampstyle.fontSize)
                             p.drawOn(canvas, s_left + mm(1) + tswidth + mm(1), s_top + s_height - tsah - mm(1))
                             break
@@ -299,6 +301,7 @@ def build_complete_pdf_schedule(conference, tracks, day, colored, pagesize, orie
                             trunc = '..'
                     continue
                 try:
+                    speakers = escape(s.speaker_list)
                     for includespeaker in (True, False):
                         title = s.title
                         while title:
@@ -311,9 +314,9 @@ def build_complete_pdf_schedule(conference, tracks, day, colored, pagesize, orie
 
                                 speakersize = fs > 8 and 8 or fs - 1
                                 if includespeaker:
-                                    p = Paragraph(title + "<br/><font size=%s>%s</font>" % (speakersize, s.speaker_list), sessionstyle)
+                                    p = Paragraph(escape(title) + "<br/><font size=%s>%s</font>" % (speakersize, speakers), sessionstyle)
                                 else:
-                                    p = Paragraph(title, sessionstyle)
+                                    p = Paragraph(escape(title), sessionstyle)
 
                                 (aw, ah) = p.wrap(thisroomwidth - mm(2), s_height - tsah * 1.2 - mm(2))
                                 if ah <= s_height - tsah * 1.2 - mm(2):
