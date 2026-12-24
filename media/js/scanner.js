@@ -37,7 +37,15 @@ function reset_state(leave_completed) {
     }
 }
 
+let scannerStatusAnnouncementTimer;
+
 function showstatus(msg, level) {
+    const announcement = $('#scanner-status-announcement');
+    announcement.empty();
+    window.clearTimeout(scannerStatusAnnouncementTimer);
+    scannerStatusAnnouncementTimer = window.setTimeout(function() {
+        announcement.text(msg);
+    }, 100);
     $('#statusdiv').text(msg);
     $('#statusdiv').attr('class', 'alert alert-' + level);
     if (level == 'success') {

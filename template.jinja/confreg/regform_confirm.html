@@ -74,12 +74,16 @@ be locked and can no longer be edited.
 until this invoice is paid!{%endif%}
 </p>
 {%if reg.regtype.require_phone%}
-<p>
+<p id="registration-phone-help">
   For registrations of type {{reg.regtype.regtype}}, we ask that you provide your
   phone number, so we can contact you during the event if necessary.
 </p>
 <div {%if phone_error%} class="warnfld"{%endif%}>
-  Phone number: <input type="text" name="phone" value="{{reg.phone}}">
+  <label for="registration-phone">Phone number</label>
+  <input type="tel" name="phone" id="registration-phone" value="{{reg.phone|e}}" aria-required="true"
+         aria-describedby="registration-phone-help{%if phone_error%} registration-phone-error{%endif%}"
+         {%if phone_error%}aria-invalid="true"{%endif%}>
+  {%if phone_error%}<p id="registration-phone-error">Enter a phone number with at least three characters.</p>{%endif%}
 </div>
 {%endif%}
 {%if warnings%}

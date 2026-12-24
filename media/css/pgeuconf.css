@@ -13,16 +13,19 @@ ul.dash_pagelinks li {
 
 div.regwrap {
    width: 100%;
-   overflow: hidden;
+   display: flex;
+   flex-wrap: wrap;
+   gap: 0.5rem;
    padding: 1px;
 }
 div.regleft {
-   width: 450px;
-   float: left;
+   flex: 1 1 450px;
+   min-width: 0;
 }
 div.regright {
-   width: 200px;
-   float: right;
+   flex: 0 1 200px;
+   min-width: 0;
+   overflow-wrap: anywhere;
 }
 div.regright ul {
    padding: 0px;
@@ -39,19 +42,26 @@ div.regwrap.errfld ul.errorlist li {
 }
 form input[type=submit],
 form button[type=submit] {
-   min-width: 220px;
+   min-width: min(220px, 100%);
 }
-div.regleft input,
+div.regleft input:not([type=checkbox]):not([type=radio]),
 div.regleft select,
 div.regleft textarea {
     width: 500px;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 /* Regisration confirm */
+form.pgeuregformconfirm #fldset_recipient {
+   overflow-wrap: anywhere;
+}
 table.invoiceconfirmtbl {
-   width: 700px;
+   width: 100%;
+   max-width: 700px;
 }
 table.invoiceconfirmtbl td.desc {
+   overflow-wrap: anywhere;
 }
 table.invoiceconfirmtbl tr td.cost {
    text-align: right;
