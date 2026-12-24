@@ -13,6 +13,10 @@ from .models import StripeCheckout, StripeLog, StripeRefund
 from .api import StripeApi, StripeException
 
 
+def checkout_is_expired_and_unpaid(session):
+    return isinstance(session, dict) and session.get('status') == 'expired' and session.get('payment_status') == 'unpaid'
+
+
 def reconcile_stripe_refund(method, pm, provider_refund):
     if provider_refund['status'] != 'succeeded':
         return

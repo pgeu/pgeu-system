@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from datetime import timedelta
 from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
@@ -8,10 +9,12 @@ from django.conf import settings
 from django.db import connections
 from django.test import RequestFactory, SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
+from requests.exceptions import RequestException
 
 from postgresqleu.invoices.models import Invoice, InvoicePaymentMethod, InvoiceRefund
 
 from .api import StripeApi, StripeException
+from .management.commands.stripe_nightly import Command as StripeNightlyCommand
 from .models import StripeCheckout, StripeRefund
 from .util import process_stripe_checkout, reconcile_stripe_charge_refunds, reconcile_stripe_refund
 from .views import invoicepayment_cancel, invoicepayment_secret
@@ -132,6 +135,42 @@ class StripeCheckoutTests(TransactionTestCase):
             paymentmethod=method, createdat=timezone.now(), invoiceid=invoice.pk, amount=invoice.total_amount,
             sessionid='synthetic-session', paymentintent='synthetic-intent',
         )
+
+    @patch('postgresqleu.stripepayment.management.commands.stripe_nightly.StripeApi')
+    def test_nightly_removes_only_a_checkout_confirmed_expired_and_unpaid(self, api):
+        StripeCheckout.objects.filter(pk=self.checkout.pk).update(createdat=timezone.now() - timedelta(hours=49))
+        pm = self.checkout.paymentmethod.get_implementation()
+        nightly = StripeNightlyCommand()
+        lookup = api.return_value.secret
+
+        lookup.side_effect = RequestException('fixture unavailable')
+        nightly.expire_sessions(self.checkout.paymentmethod, pm)
+        self.assertTrue(StripeCheckout.objects.filter(pk=self.checkout.pk).exists())
+        lookup.side_effect = None
+
+        for session in ({'status': 'complete', 'payment_status': 'paid'}, {'status': 'open', 'payment_status': 'unpaid'}, {'status': 'expired'}):
+            with self.subTest(session=session):
+                lookup.return_value.json.return_value = session
+                nightly.expire_sessions(self.checkout.paymentmethod, pm)
+                self.assertTrue(StripeCheckout.objects.filter(pk=self.checkout.pk).exists())
+
+        lookup.return_value.json.return_value = {'status': 'expired', 'payment_status': 'unpaid'}
+        nightly.expire_sessions(self.checkout.paymentmethod, pm)
+        self.assertFalse(StripeCheckout.objects.filter(pk=self.checkout.pk).exists())
+        lookup.assert_called_with('checkout/sessions/' + self.checkout.sessionid)
+
+    @patch('postgresqleu.stripepayment.management.commands.stripe_nightly.StripeApi')
+    def test_nightly_keeps_checkout_completed_during_provider_lookup(self, api):
+        StripeCheckout.objects.filter(pk=self.checkout.pk).update(createdat=timezone.now() - timedelta(hours=49))
+
+        def finish_checkout():
+            StripeCheckout.objects.filter(pk=self.checkout.pk).update(completedat=timezone.now())
+            return {'status': 'expired', 'payment_status': 'unpaid'}
+
+        api.return_value.secret.return_value.json.side_effect = finish_checkout
+        StripeNightlyCommand().expire_sessions(self.checkout.paymentmethod, self.checkout.paymentmethod.get_implementation())
+        self.checkout.refresh_from_db()
+        self.assertIsNotNone(self.checkout.completedat)
 
     @patch('postgresqleu.stripepayment.util.send_simple_mail')
     @patch('postgresqleu.stripepayment.util.InvoiceManager.process_incoming_payment_for_invoice')

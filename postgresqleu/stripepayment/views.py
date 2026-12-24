@@ -22,7 +22,7 @@ from postgresqleu.mailqueue.util import send_simple_mail
 from .models import StripeCheckout, StripePayout, StripeLog
 from .models import ReturnAuthorizationStatus
 from .api import StripeApi
-from .util import process_stripe_checkout, reconcile_stripe_charge_refunds, reconcile_stripe_refund
+from .util import checkout_is_expired_and_unpaid, process_stripe_checkout, reconcile_stripe_charge_refunds, reconcile_stripe_refund
 
 
 @transaction.atomic
@@ -54,7 +54,7 @@ def invoicepayment_secret(request, paymentmethod, invoiceid, secret):
         if sessionurl is not None and co.paymentmethod_id != method.pk:
             return HttpResponse('This invoice already has a Stripe session. Use its original payment method or wait for the session to expire.', status=409)
         if sessionurl is None:
-            if session.get('status') != 'expired' or session.get('payment_status') == 'paid':
+            if not checkout_is_expired_and_unpaid(session):
                 # Keep the provider reference until Stripe confirms the session can no longer be paid.
                 return HttpResponseRedirect("/invoices/{0}/{1}/".format(invoice.id, invoice.recipient_secret))
             StripeLog.objects.create(message="Session {} (id {}) has expired. Creating a replacement.".format(co.id, co.sessionid),

@@ -16,10 +16,12 @@ from django.utils import timezone
 
 from datetime import time, timedelta
 from io import StringIO
+from requests.exceptions import RequestException
 
 from postgresqleu.invoices.models import InvoicePaymentMethod
 from postgresqleu.stripepayment.models import StripeCheckout, StripeRefund, StripeLog
 from postgresqleu.stripepayment.api import StripeApi
+from postgresqleu.stripepayment.util import checkout_is_expired_and_unpaid
 from postgresqleu.accounting.util import get_latest_account_balance
 from postgresqleu.mailqueue.util import send_simple_mail
 
@@ -38,23 +40,37 @@ class Command(BaseCommand):
         for method in InvoicePaymentMethod.objects.filter(active=True, classname='postgresqleu.util.payment.stripe.Stripe'):
             self.handle_one_account(method)
 
-    @transaction.atomic
     def handle_one_account(self, method):
         pm = method.get_implementation()
 
         self.expire_sessions(method, pm)
-        if pm.config('verify_balances'):
-            self.verify_balance(method, pm)
-        self.check_refunds(method, pm)
-        self.send_logs(method, pm)
+        with transaction.atomic():
+            if pm.config('verify_balances'):
+                self.verify_balance(method, pm)
+            self.check_refunds(method, pm)
+            self.send_logs(method, pm)
 
     def expire_sessions(self, method, pm):
-        # If there are any sessions that have not been touched for 48+ hours, then clearly something
-        # went wrong, so just get rid of them.
-        for co in StripeCheckout.objects.filter(paymentmethod=method, completedat__isnull=True, createdat__lt=timezone.now() - timedelta(hours=48)):
-            StripeLog(message="Expired checkout session {0} (id {1}), not completed for 48 hours.".format(co.id, co.sessionid),
-                      paymentmethod=method).save()
-            co.delete()
+        api = StripeApi(pm)
+        stale = StripeCheckout.objects.filter(paymentmethod=method, completedat__isnull=True, createdat__lt=timezone.now() - timedelta(hours=48))
+        for checkout in stale.iterator():
+            try:
+                session = api.secret('checkout/sessions/{}'.format(checkout.sessionid)).json()
+            except (RequestException, ValueError):
+                StripeLog.objects.create(message='Could not check the status of Stripe Checkout {}'.format(checkout.pk),
+                                         paymentmethod=method, error=True)
+                continue
+            if not checkout_is_expired_and_unpaid(session):
+                continue
+
+            with transaction.atomic():
+                pending = StripeCheckout.objects.select_for_update().filter(
+                    pk=checkout.pk, sessionid=checkout.sessionid, completedat__isnull=True,
+                ).first()
+                if pending is None:
+                    continue
+                StripeLog.objects.create(message='Stripe confirmed Checkout {} is expired and unpaid'.format(pending.pk), paymentmethod=method)
+                pending.delete()
 
     def verify_balance(self, method, pm):
         # Verify the balance against Stripe
