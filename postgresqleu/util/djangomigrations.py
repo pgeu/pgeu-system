@@ -10,7 +10,7 @@ FROM pg_constraint con
 INNER JOIN pg_class c ON c.oid=con.conrelid
 JOIN LATERAL UNNEST(con.conkey) WITH ordinality t(t, i) ON true
 INNER JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=t.t
-WHERE contype='u'
+WHERE contype='u' AND con.connamespace=(SELECT oid FROM pg_namespace WHERE nspname=current_schema())
 GROUP BY c.relname, con.conname
 """
 
@@ -24,6 +24,7 @@ FROM pg_constraint con
 INNER JOIN pg_class c ON c.oid=con.conrelid
 INNER JOIN pg_class fc ON fc.oid=con.confrelid
 WHERE contype='f' AND array_length(conkey, 1) = 1
+  AND con.connamespace=(SELECT oid FROM pg_namespace WHERE nspname=current_schema())
 """
 
 _querymap = (

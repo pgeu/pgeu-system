@@ -1,6 +1,9 @@
-name: Validate python syntax
+name: Validate PGEU
 
 on: [push, pull_request]
+
+permissions:
+  contents: read
 
 jobs:
   validate:
@@ -9,24 +12,48 @@ jobs:
     strategy:
       matrix:
         python-version: [3.11]
+    env:
+      PYTHONPATH: tools/devsetup/ci
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_PASSWORD: local-ci-bootstrap-only
+        ports:
+        - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        persist-credentials: false
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
       run: |
-        python -m pip install --upgrade pip
-        pip install pycodestyle==2.6.0
+        python -m pip install -r tools/devsetup/dev_requirements.txt pycodestyle==2.6.0
+    - name: Create the disposable database test role
+      run: |
+        python - <<'PY'
+        import psycopg2
+
+        connection = psycopg2.connect(host='127.0.0.1', user='postgres', password='local-ci-bootstrap-only', dbname='postgres')
+        connection.autocommit = True
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE ROLE pgeu_ci LOGIN CREATEDB PASSWORD 'local-ci-test-role'")
+            cursor.execute('CREATE DATABASE pgeu_ci OWNER pgeu_ci')
+        connection.close()
+        PY
     - name: Validate with pycodestyle
       run: |
         pycodestyle
     - name: Make sure there are no missing migrations
-      run: |
-        echo "SECRET_KEY='foobar'" > postgresqleu/local_settings.py
-        echo "DATABASES={'default': {}}" >> postgresqleu/local_settings.py
-        pip install Pillow pycryptodomex # Install the "wrong" version of pillow and pycryptodomex so it uses a wheel - since we won't actually call it anyway
-        pip install -r <(grep -Ev "Pillow|pycryptodomex" tools/devsetup/dev_requirements.txt)
-        python manage.py makemigrations --check --dry-run
+      run: python manage.py makemigrations --check --dry-run
+    - name: Run application regressions on PostgreSQL
+      run: python manage.py test --noinput
