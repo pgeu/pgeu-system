@@ -35,7 +35,7 @@ python modules. If using distribution packaged python modules most of them won't
 be necessary, but then things usually just work out of the box and no need for
 this script.
 
-* virtualenv corresponding to python 3.7 (in path)
+* virtualenv corresponding to Python 3.11 (in path)
 	* On debian, for example, this means virtualenv and python3-virtualenv packages
 * c compiler and libs (typically build-essential)
 * python development libraries (typically python-dev) -- for modules
@@ -44,6 +44,9 @@ this script.
 * libjpeg-dev and libpng-dev (*before* installing pillow in python)
 * pg_config for postgresql, in path, for the correct version. Typically postgresql-dev package.
 * uwsgi, uwsgi-plugin-python3
+
+The uWSGI Python plugin must use the same Python version as the virtualenv.
+The `./python manage.py runserver` command runs directly in the virtualenv.
 
 
 Database access

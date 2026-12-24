@@ -21,14 +21,14 @@ echo "Verifying postgres connection..."
 psql -w "host=$PGH port=$PGP dbname=$PGD user=$PGU" -c "SELECT 1" >/dev/null
 
 # Start from script directory to be safe!
-cd "${0%/*}"
+cd -- "$(dirname -- "$0")"
 
-virtualenv --python=python3 venv_dev
-# Newer virtualenvs can't handle symlinks, so create a tiny binary
-rm -f python
-cat >../../python <<EOF
+virtualenv --python=python3.11 venv_dev
+rm -f -- ../../python
+cat >../../python <<'EOF'
 #!/bin/sh
-exec $(dirname $(realpath $0))/../../tools/devsetup/venv_dev/bin/python "\$@"
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$root/tools/devsetup/venv_dev/bin/python" "$@"
 EOF
 chmod +x ../../python
 ../../python -m pip install -r dev_requirements.txt
@@ -59,7 +59,17 @@ EOF
 
 ./python manage.py migrate
 
-cat tools/devsetup/devserver-uwsgi.ini.tmpl | sed -e "s#%DJANGO%#$(pwd)/tools/devsetup/venv_dev#g" > devserver-uwsgi.ini
+./python - <<'PY'
+from pathlib import Path
+
+import django
+
+root = Path.cwd()
+template = (root / 'tools/devsetup/devserver-uwsgi.ini.tmpl').read_text()
+admin_static = Path(django.__file__).parent / 'contrib/admin/static/admin'
+config = template.replace('%DJANGO%', str(root / 'tools/devsetup/venv_dev'))
+(root / 'devserver-uwsgi.ini').write_text(config.replace('%DJANGO_ADMIN_STATIC%', str(admin_static)))
+PY
 
 echo ""
 echo "Creating a django superuser, and setting password!"
