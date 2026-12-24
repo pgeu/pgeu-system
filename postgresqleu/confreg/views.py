@@ -2268,6 +2268,9 @@ def confirmreg(request, confname):
     if request.method != 'POST':
         reg = get_object_or_404(ConferenceRegistration, attendee=request.user, conference=conference)
     else:
+        if conference.attendees_before_waitlist:
+            # Serialize the count and confirmation across registrations in this conference.
+            conference = get_object_or_404(Conference.objects.select_for_update(no_key=True), pk=conference.pk)
         reg = get_object_or_404(ConferenceRegistration.objects.select_for_update(), attendee=request.user, conference=conference)
 
     # This should never happen since we should error out in the form,
