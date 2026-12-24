@@ -133,6 +133,16 @@ class BaseInvoice(PDFBase):
 
     def save(self):
         show_vat = settings.EU_VAT or any(vatpercent > 0 for _, _, _, _, vatpercent in self.rows)
+        show_line_vat = show_vat
+        totalvat = sum(calculate_line_vat(cost * count, vatpercent)
+                       for _, cost, count, _, vatpercent in self.rows if vatpercent)
+        if self.receipt and totalvat != self.totalvat:
+            # A VAT rate can be edited after finalization. Use the recorded VAT
+            # and omit the current rates when they cannot explain that total.
+            totalvat = self.totalvat
+            show_vat = settings.EU_VAT or totalvat != 0
+            show_line_vat = False
+
         # We can fit ROWS_PER_PAGE rows on one page. We might want to do something
         # cute to avoid a single row on it's own page in the future, but
         # for now, just split it evenly.
@@ -172,13 +182,15 @@ class BaseInvoice(PDFBase):
             else:
                 firstcol = "Item - continued from page %s" % pagenum
 
-            if show_vat:
+            if show_line_vat:
                 tbldata = [[firstcol, "Quantity", "Ex VAT", "VAT", "Incl VAT"]]
+            elif show_vat:
+                tbldata = [[firstcol, "Quantity", "Ex VAT", "Total excl VAT"]]
             else:
                 tbldata = [[firstcol, "Quantity", "Price", "Total"]]
             tblcols = len(tbldata[0])
 
-            if show_vat:
+            if show_line_vat:
                 tbldata.extend([(self.trimstring(title, cm(9.5), "DejaVu Serif", 8),
                                  count,
                                  format_currency(cost),
@@ -208,8 +220,6 @@ class BaseInvoice(PDFBase):
                 totalexcl = sum([cost * count for title, cost, count, vatrate, vatpercent in self.rows])
 
                 if show_vat:
-                    totalvat = sum(calculate_line_vat(cost * count, vatpercent)
-                                   for _, cost, count, _, vatpercent in self.rows)
                     totalincl = totalexcl + totalvat
 
                     if self.totalvat > 0 and totalvat != self.totalvat:
@@ -224,20 +234,20 @@ class BaseInvoice(PDFBase):
                         vathdr = 'Total VAT'
                         vatstr = format_currency(totalvat)
 
+                    empty_cells = ('',) * (tblcols - 2)
                     tbldata.extend([
-                        ('Total excl VAT', '', '', '', format_currency(totalexcl)),
-                        (vathdr, '', '', '', vatstr),
-                        ('Total incl VAT', '', '', '', format_currency(totalincl)),
+                        ('Total excl VAT', *empty_cells, format_currency(totalexcl)),
+                        (vathdr, *empty_cells, vatstr),
+                        ('Total incl VAT', *empty_cells, format_currency(totalincl)),
                     ])
 
                     style.extend([
-                        # For the tree "total excl", "cat", "total incl" lines, span the
-                        # cells together and alight right, and draw a line above them.
-                        ('SPAN', (0, -3), (3, -3)),
-                        ('SPAN', (0, -2), (3, -2)),
-                        ('SPAN', (0, -1), (3, -1)),
+                        # Merge the labels of the three totals and align them right.
+                        ('SPAN', (0, -3), (-2, -3)),
+                        ('SPAN', (0, -2), (-2, -2)),
+                        ('SPAN', (0, -1), (-2, -1)),
                         ('ALIGN', (0, -3), (0, -1), 'RIGHT'),
-                        ('LINEABOVE', (-4, -3), (-1, -3), 2, colors.black),
+                        ('LINEABOVE', (1, -3), (-1, -3), 2, colors.black),
                     ])
                 else:
                     tbldata.extend([

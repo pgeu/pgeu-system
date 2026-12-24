@@ -11,10 +11,12 @@ from postgresqleu.util.misc.baseinvoice import BaseInvoice
 
 @override_settings(EU_VAT=False, CURRENCY_ABBREV='EUR', CURRENCY_FORMAT='{ABBREV} {AMOUNT}')
 class InvoicePdfTests(SimpleTestCase):
-    def render_tables(self, rows, *, reverse_vat=False):
+    def render_tables(self, rows, *, reverse_vat=False, receipt=False, totalvat=None):
         date = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        if totalvat is None:
+            totalvat = sum(row.totalvat for row in rows)
         invoice = BaseInvoice('Test invoice', 'Example recipient', date, date, 'TEST',
-                              totalvat=sum(row.totalvat for row in rows), reverse_vat=reverse_vat)
+                              totalvat=totalvat, reverse_vat=reverse_vat, receipt=receipt)
         for row in rows:
             invoice.addrow('Test item', row.rowamount, row.rowcount, row.vatrate)
         with patch('postgresqleu.util.misc.baseinvoice.Table', wraps=Table) as table:
@@ -57,6 +59,28 @@ class InvoicePdfTests(SimpleTestCase):
         table, = self.render_tables([InvoiceRow(rowamount=Decimal('2.00'), vatrate=rate)])
         self.assertEqual(table[0][2:], ['Price', 'Total'])
         self.assertEqual((table[-1][0], table[-1][-1]), ('Total', 'EUR 2.00'))
+
+    def test_receipt_keeps_zero_vat_when_the_rate_is_raised(self):
+        rate = VatRate(vatpercent=Decimal('0'), shortname='Standard')
+        row = InvoiceRow(rowamount=Decimal('100.00'), vatrate=rate)
+        saved_vat = row.totalvat
+        rate.vatpercent = Decimal('25')
+        table, = self.render_tables([row], receipt=True, totalvat=saved_vat)
+        self.assertEqual(table[0][2:], ['Price', 'Total'])
+        self.assertEqual((table[-1][0], table[-1][-1]), ('Total', 'EUR 100.00'))
+
+    def test_receipt_keeps_saved_vat_when_the_rate_is_lowered(self):
+        rate = VatRate(vatpercent=Decimal('25'), shortname='Standard')
+        row = InvoiceRow(rowamount=Decimal('100.00'), vatrate=rate)
+        saved_vat = row.totalvat
+        rate.vatpercent = Decimal('10')
+        table, = self.render_tables([row], receipt=True, totalvat=saved_vat)
+        self.assertEqual(table[0][2:], ['Ex VAT', 'Total excl VAT'])
+        self.assertEqual([(row[0], row[-1]) for row in table[-3:]], [
+            ('Total excl VAT', 'EUR 100.00'),
+            ('Total VAT', 'EUR 25.00'),
+            ('Total incl VAT', 'EUR 125.00'),
+        ])
 
     @override_settings(EU_VAT=True)
     def test_reverse_charge_keeps_zero_vat(self):
