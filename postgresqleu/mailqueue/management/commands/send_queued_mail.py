@@ -11,6 +11,7 @@ from django.conf import settings
 from django.utils import timezone
 
 import smtplib
+from contextlib import suppress
 
 from postgresqleu.mailqueue.models import QueuedMail
 
@@ -20,18 +21,31 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # Grab advisory lock, if available. Lock id is just a random number
-        # since we only need to interlock against ourselves. The lock is
-        # automatically released when we're done.
-        curs = connection.cursor()
-        curs.execute("SELECT pg_try_advisory_lock(72181378)")
-        if not curs.fetchall()[0][0]:
-            raise CommandError("Failed to get advisory lock, existing send_queued_mail process stuck?")
+        # since we only need to interlock against ourselves.
+        with connection.cursor() as curs:
+            curs.execute("SELECT pg_try_advisory_lock(72181378)")
+            if not curs.fetchone()[0]:
+                raise CommandError("Failed to get advisory lock, existing send_queued_mail process stuck?")
 
-        for m in QueuedMail.objects.filter(sendtime__lte=timezone.now()):
-            # Yes, we do a new connection for each run. Just because we can.
-            # If it fails we'll throw an exception and just come back on the
-            # next cron job. And local delivery should never fail...
-            smtp = smtplib.SMTP(getattr(settings, "SMTPSERVER", "localhost"))
-            smtp.sendmail(m.sender, m.receiver, m.fullmsg.encode('utf-8'))
-            smtp.close()
-            m.delete()
+        failures = 0
+        try:
+            for mail in QueuedMail.objects.filter(sendtime__lte=timezone.now()).iterator():
+                try:
+                    smtp = smtplib.SMTP(getattr(settings, 'SMTPSERVER', 'localhost'), timeout=10)
+                    try:
+                        smtp.sendmail(mail.sender, mail.receiver, mail.fullmsg.encode('utf-8'))
+                    finally:
+                        # The delivery result comes from sendmail, even if closing the socket fails.
+                        with suppress(OSError):
+                            smtp.close()
+                except (OSError, UnicodeError) as exc:
+                    failures += 1
+                    self.stderr.write('Queued mail {} failed: {}'.format(mail.pk, type(exc).__name__))
+                    continue
+                mail.delete()
+        finally:
+            with connection.cursor() as curs:
+                curs.execute("SELECT pg_advisory_unlock(72181378)")
+
+        if failures:
+            raise CommandError('{} queued message(s) remain for retry'.format(failures))
