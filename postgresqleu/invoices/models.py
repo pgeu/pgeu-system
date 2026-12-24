@@ -6,10 +6,9 @@ from django.conf import settings
 from django.utils.safestring import mark_safe
 from django.utils import timezone
 
-from decimal import Decimal
-
 from .payment import PaymentMethodWrapper
 
+from postgresqleu.util.currency import calculate_line_vat
 from postgresqleu.util.validators import ListOfEmailAddressValidator
 from postgresqleu.util.checksum import luhn
 from postgresqleu.util.fields import LowercaseEmailField, NormalizedDecimalField
@@ -272,7 +271,7 @@ class InvoiceRow(models.Model):
     @property
     def totalvat(self):
         if self.vatrate:
-            return (self.rowamount * self.rowcount * self.vatrate.vatpercent / Decimal(100)).quantize(Decimal('.01'))
+            return calculate_line_vat(self.totalrow, self.vatrate.vatpercent)
         else:
             return 0
 

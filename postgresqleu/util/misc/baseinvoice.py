@@ -1,8 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-from decimal import Decimal
-
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
@@ -17,7 +15,7 @@ from io import BytesIO
 from django.utils import timezone
 from django.conf import settings
 
-from postgresqleu.util.currency import format_currency
+from postgresqleu.util.currency import calculate_line_vat, format_currency
 from postgresqleu.util.reporttools import cm
 
 
@@ -134,6 +132,7 @@ class BaseInvoice(PDFBase):
         self.rows.append((title, cost, count, vatrate, vatrate and vatrate.vatpercent or 0))
 
     def save(self):
+        show_vat = settings.EU_VAT or any(vatpercent > 0 for _, _, _, _, vatpercent in self.rows)
         # We can fit ROWS_PER_PAGE rows on one page. We might want to do something
         # cute to avoid a single row on it's own page in the future, but
         # for now, just split it evenly.
@@ -173,18 +172,18 @@ class BaseInvoice(PDFBase):
             else:
                 firstcol = "Item - continued from page %s" % pagenum
 
-            if settings.EU_VAT:
+            if show_vat:
                 tbldata = [[firstcol, "Quantity", "Ex VAT", "VAT", "Incl VAT"]]
             else:
                 tbldata = [[firstcol, "Quantity", "Price", "Total"]]
             tblcols = len(tbldata[0])
 
-            if settings.EU_VAT:
+            if show_vat:
                 tbldata.extend([(self.trimstring(title, cm(9.5), "DejaVu Serif", 8),
                                  count,
                                  format_currency(cost),
                                  vatrate and vatrate.shortstr or "No VAT",
-                                 format_currency((cost * count) * (1 + (vatpercent / Decimal(100)))))
+                                 format_currency(cost * count + calculate_line_vat(cost * count, vatpercent)))
                                 for title, cost, count, vatrate, vatpercent in self.rows[pagenum * self.ROWS_PER_PAGE:(pagenum + 1) * self.ROWS_PER_PAGE]])
             else:
                 tbldata.extend([(self.trimstring(title, cm(9.5), "DejaVu Serif", 8),
@@ -208,11 +207,10 @@ class BaseInvoice(PDFBase):
             if islastpage:
                 totalexcl = sum([cost * count for title, cost, count, vatrate, vatpercent in self.rows])
 
-                if settings.EU_VAT:
-                    # When EU vat enabled, calculate total fields both with and without VAT,
-                    # and special-case the reverse-VAT situation.
-                    totalvat = sum([(cost * count * (vatpercent / Decimal(100))).quantize(Decimal('0.01')) for title, cost, count, vatrate, vatpercent in self.rows])
-                    totalincl = sum([(cost * count * (1 + vatpercent / Decimal(100))).quantize(Decimal('0.01')) for title, cost, count, vatrate, vatpercent in self.rows])
+                if show_vat:
+                    totalvat = sum(calculate_line_vat(cost * count, vatpercent)
+                                   for _, cost, count, _, vatpercent in self.rows)
+                    totalincl = totalexcl + totalvat
 
                     if self.totalvat > 0 and totalvat != self.totalvat:
                         raise Exception("Specified total VAT {0} does not match calculated VAT {1}".format(self.totalvat, totalvat))
@@ -242,7 +240,6 @@ class BaseInvoice(PDFBase):
                         ('LINEABOVE', (-4, -3), (-1, -3), 2, colors.black),
                     ])
                 else:
-                    # No EU vat, so just a simple total
                     tbldata.extend([
                         ('Total', '', '',
                          format_currency(totalexcl)),
