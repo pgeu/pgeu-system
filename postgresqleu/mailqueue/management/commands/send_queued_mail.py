@@ -38,7 +38,7 @@ class Command(BaseCommand):
                         # The delivery result comes from sendmail, even if closing the socket fails.
                         with suppress(OSError):
                             smtp.close()
-                except OSError as exc:
+                except (OSError, UnicodeError) as exc:
                     failures += 1
                     self.stderr.write('Queued mail {} failed: {}'.format(mail.pk, type(exc).__name__))
                     continue
