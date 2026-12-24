@@ -45,7 +45,7 @@ class StripeApi(object):
             d[fmt % (key, subkey)] = subvalue
         return d
 
-    def secret(self, suburl, params=None, raise_for_status=True, idempotency_key=None):
+    def secret(self, suburl, params=None, raise_for_status=True, idempotency_key=None, timeout=30):
         headers = {'Stripe-Version': self.APIVERSION}
         if idempotency_key is not None:
             headers['Idempotency-Key'] = idempotency_key
@@ -54,13 +54,13 @@ class StripeApi(object):
                               list(self._api_encode(params)),
                               auth=HTTPBasicAuth(self.secret_key, ''),
                               headers=headers,
-                              timeout=30,
+                              timeout=timeout,
             )
         else:
             r = requests.get(self.APIBASE + suburl,
                              auth=HTTPBasicAuth(self.secret_key, ''),
                              headers=headers,
-                             timeout=30,
+                             timeout=timeout,
             )
         if raise_for_status:
             r.raise_for_status()
