@@ -297,6 +297,7 @@ def _get_reg_json(r, fieldscan=False):
 
 _idtokenmatcher = re.compile('^{}/t/id/([^/]+)/$'.format(settings.SITEBASE))
 _publictokenmatcher = re.compile('^{}/t/at/([^/]+)/$'.format(settings.SITEBASE))
+CHECKIN_SEARCH_LIMIT = 50
 
 
 def _checkin_api(request, urlname, regtoken, what, tokenfield, tokenmatcher, fieldname, cansearch, getstats, store, validate, showfields, extrastatus, message):
@@ -334,20 +335,22 @@ def _checkin_api(request, urlname, regtoken, what, tokenfield, tokenmatcher, fie
         r = get_object_or_404(ConferenceRegistration, conference=conference, payconfirmedat__isnull=False, canceledat__isnull=True, **{tokenfield: token})
         return _json_response({'reg': _get_reg_json(r, fieldname)})
     elif cansearch and what == 'search':
-        s = request.GET.get('search').strip()
+        s = request.GET.get('search', '').strip()
         if not s:
-            return _json_response({'regs': []})
+            return _json_response({'regs': [], 'truncated': False})
         q = Q()
         for n in s.split():
             # For each part of the given string, search both first and last name
             # When two or more name parts are specified, require that they all match,
             # but don't care which one matches which part.
             q = q & (Q(firstname__icontains=n) | Q(lastname__icontains=n))
+        eligible = ConferenceRegistration.objects.filter(
+            q, conference=conference, payconfirmedat__isnull=False, canceledat__isnull=True,
+        ).select_related('conference', 'regtype', 'shirtsize', 'checkedinby').prefetch_related('additionaloptions')
+        matches = list(eligible.order_by('lastname', 'firstname', 'pk')[:CHECKIN_SEARCH_LIMIT + 1])
         return _json_response({
-            'regs': [_get_reg_json(r) for r in ConferenceRegistration.objects.filter(
-                q,
-                conference=conference, payconfirmedat__isnull=False, canceledat__isnull=True,
-            )],
+            'regs': [_get_reg_json(registration) for registration in matches[:CHECKIN_SEARCH_LIMIT]],
+            'truncated': len(matches) > CHECKIN_SEARCH_LIMIT,
         })
     elif is_admin and what == 'stats':
         with ensure_conference_timezone(conference):
