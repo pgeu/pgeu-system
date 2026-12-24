@@ -3,6 +3,7 @@ from django.utils import timezone
 
 import datetime
 from decimal import Decimal
+from urllib.parse import urlencode
 import requests
 from requests.auth import HTTPBasicAuth
 
@@ -44,25 +45,37 @@ class StripeApi(object):
             d[fmt % (key, subkey)] = subvalue
         return d
 
-    def secret(self, suburl, params=None, raise_for_status=True):
+    def secret(self, suburl, params=None, raise_for_status=True, idempotency_key=None):
+        headers = {'Stripe-Version': self.APIVERSION}
+        if idempotency_key is not None:
+            headers['Idempotency-Key'] = idempotency_key
         if params:
             r = requests.post(self.APIBASE + suburl,
                               list(self._api_encode(params)),
                               auth=HTTPBasicAuth(self.secret_key, ''),
-                              headers={
-                                  'Stripe-Version': self.APIVERSION,
-                              },
+                              headers=headers,
+                              timeout=30,
             )
         else:
             r = requests.get(self.APIBASE + suburl,
                              auth=HTTPBasicAuth(self.secret_key, ''),
-                             headers={
-                                 'Stripe-Version': self.APIVERSION,
-                             },
+                             headers=headers,
+                             timeout=30,
             )
         if raise_for_status:
             r.raise_for_status()
         return r
+
+    def get_charge_refunds(self, charge_id):
+        params = {'charge': charge_id, 'limit': 100}
+        while True:
+            page = self.secret('refunds?' + urlencode(params)).json()
+            yield from page['data']
+            if not page['has_more']:
+                return
+            if not page['data'] or page['data'][-1]['id'] == params.get('starting_after'):
+                raise StripeException('Could not advance the Stripe refund list')
+            params['starting_after'] = page['data'][-1]['id']
 
     def get_balance(self):
         r = self.secret('balance').json()
@@ -135,7 +148,7 @@ class StripeApi(object):
             'metadata': {
                 'refundid': refundid,
             },
-        }).json()
+        }, idempotency_key='pgeu-refund-{}-{}'.format(chargeid, refundid)).json()
 
         refund = StripeRefund(paymentmethod=co.paymentmethod,
                               chargeid=chargeid,

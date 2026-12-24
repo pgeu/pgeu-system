@@ -5,7 +5,6 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
 from django.conf import settings
 
-import datetime
 import json
 import hmac
 import hashlib
@@ -20,10 +19,10 @@ from postgresqleu.util.currency import format_currency
 from postgresqleu.accounting.util import create_accounting_entry
 from postgresqleu.mailqueue.util import send_simple_mail
 
-from .models import StripeCheckout, StripeRefund, StripePayout, StripeLog
+from .models import StripeCheckout, StripePayout, StripeLog
 from .models import ReturnAuthorizationStatus
 from .api import StripeApi
-from .util import process_stripe_checkout
+from .util import process_stripe_checkout, reconcile_stripe_charge_refunds, reconcile_stripe_refund
 
 
 @transaction.atomic
@@ -36,7 +35,7 @@ def invoicepayment_secret(request, paymentmethod, invoiceid, secret):
     api = StripeApi(pm)
 
     try:
-        co = StripeCheckout.objects.get(invoiceid=invoice.id)
+        co = StripeCheckout.objects.select_for_update().get(invoiceid=invoice.id)
         if co.completedat:
             # Session exists and is completed! Redirect to the invoice page that shows
             # the results.
@@ -47,21 +46,19 @@ def invoicepayment_secret(request, paymentmethod, invoiceid, secret):
         # Else session exists but is not completed, so fetch the session and send the user
         # back to Stripe.
         StripeLog(message="Re-fetching session {0} (id {1}) for another try.".format(co.id, co.sessionid),
-                  paymentmethod=method).save()
-        r = api.secret('checkout/sessions/{}'.format(co.sessionid))
-        sessionurl = r.json()['url']
+                  paymentmethod=co.paymentmethod).save()
+        session_api = api if co.paymentmethod_id == method.pk else StripeApi(co.paymentmethod.get_implementation())
+        r = session_api.secret('checkout/sessions/{}'.format(co.sessionid))
+        session = r.json()
+        sessionurl = session['url']
+        if sessionurl is not None and co.paymentmethod_id != method.pk:
+            return HttpResponse('This invoice already has a Stripe session. Use its original payment method or wait for the session to expire.', status=409)
         if sessionurl is None:
-            if datetime.datetime.fromtimestamp(r.json()['expires_at']) < datetime.datetime.utcnow():
-                StripeLog(
-                    message="Session {} (id {}) has expired. Deleting and creating a new one.".format(co.id, co.sessionid),
-                    paymentmethod=method,
-                ).save()
-            else:
-                StripeLog(
-                    message="Session {} (id {}) is not returning an URL. Deleting and creating a new one, but reason should be investigated!".format(co.id, co.sessionid),
-                    paymentmethod=method,
-                    error=True
-                ).save()
+            if session.get('status') != 'expired' or session.get('payment_status') == 'paid':
+                # Keep the provider reference until Stripe confirms the session can no longer be paid.
+                return HttpResponseRedirect("/invoices/{0}/{1}/".format(invoice.id, invoice.recipient_secret))
+            StripeLog.objects.create(message="Session {} (id {}) has expired. Creating a replacement.".format(co.id, co.sessionid),
+                                     paymentmethod=co.paymentmethod)
             co.delete()
             co = None
     except StripeCheckout.DoesNotExist:
@@ -137,19 +134,9 @@ def invoicepayment_results(request, paymentmethod, invoiceid, secret):
 def invoicepayment_cancel(request, paymentmethod, invoiceid, secret):
     # Get the invoice so we can be sure that we have the secret
     get_object_or_404(Invoice, id=invoiceid, recipient_secret=secret)
-    co = get_object_or_404(StripeCheckout, invoiceid=invoiceid)
-    method = InvoicePaymentMethod.objects.get(pk=paymentmethod, classname="postgresqleu.util.payment.stripe.Stripe")
+    get_object_or_404(StripeCheckout, invoiceid=invoiceid, paymentmethod_id=paymentmethod)
 
-    if not co.completedat:
-        # Payment is not completed, so delete ours session.
-        # Stripe API has no way to delete it on their end, but as soon as we have
-        # removed our reference to it, it will never be used again.
-        with transaction.atomic():
-            StripeLog(message="Payment for Stripe checkout {0} (id {1}) canceled, removing.".format(co.id, co.sessionid),
-                      paymentmethod=method).save()
-            co.delete()
-
-    # Send the user back to the invoice to pick another payment method (optionally)
+    # Returning from Stripe does not end the provider session. Keep it available for reconciliation.
     return HttpResponseRedirect("/invoices/{0}/{1}/".format(invoiceid, secret))
 
 
@@ -193,55 +180,10 @@ def webhook(request, methodid):
         return HttpResponse("OK")
     elif payload['type'] == 'charge.refunded':
         chargeid = payload['data']['object']['id']
-        amount = Decimal(payload['data']['object']['amount_refunded']) / 100
-
-        # Stripe stopped including the refund id in the refund
-        # notification, and requires an extra API call to get
-        # it. Instead of doing that, since we have the charge id we
-        # can match it on that specific charge and the amount of the
-        # refund. This could potentially return multiple entries in
-        # case there is more than one refund made on the same charge
-        # before the webhook fires, but we'll just say that's unlikely
-        # enough we don't have to care about it.
-        try:
-            refund = StripeRefund.objects.get(
-                paymentmethod=method,
-                chargeid=chargeid,
-                amount=amount,
-            )
-        except StripeRefund.DoesNotExist:
-            StripeLog(
-                message="Received completed refund event for charge {} with amount {} which could not be found in the database. Event has been acknowledged, but refund not marked as completed!",
-                error=True,
-                paymentmethod=method,
-            ).save()
-            return HttpResponse("OK")
-        except StripeRefund.MultipleObjectsReturned:
-            StripeLog(
-                message="Received completed refund event for charge {} with amount {} which matched multiple entries. Event has been acknowledged, but refund not marked as completed!",
-                error=True,
-                paymentmethod=method,
-            ).save()
-
-        if refund.completedat:
-            StripeLog(message="Received duplicate Stripe webhook for refund {}, ignoring.".format(refund.id), paymentmethod=method).save()
-        else:
-            # If it's not already processed, flag it as done and trigger the process.
-
-            StripeLog(message="Received Stripe webhook for refund {}. Processing.".format(refund.id), paymentmethod=method).save()
-
-            refund.completedat = timezone.now()
-            refund.save(update_fields=['completedat'])
-
-            manager = InvoiceManager()
-            manager.complete_refund(
-                refund.invoicerefundid_id,
-                refund.amount,
-                0,  # Unknown fee
-                pm.config('accounting_income'),
-                pm.config('accounting_fee'),
-                [],
-                method)
+        reconcile_stripe_charge_refunds(method, pm, chargeid)
+        return HttpResponse("OK")
+    elif payload['type'] in ('refund.created', 'refund.updated', 'charge.refund.updated'):
+        reconcile_stripe_refund(method, pm, payload['data']['object'])
         return HttpResponse("OK")
     elif payload['type'] == 'payout.paid':
         # Payout has left Stripe. Should include both automatic and manual ones

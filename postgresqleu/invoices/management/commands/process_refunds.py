@@ -47,7 +47,9 @@ class Command(BaseCommand):
             # locked by using select for update, in case we get a notification
             # delivered while we are still processing.
             with transaction.atomic():
-                rr = InvoiceRefund.objects.select_for_update().filter(pk=r.pk)[0]
+                rr = InvoiceRefund.objects.select_for_update().filter(pk=r.pk, issued__isnull=True).first()
+                if rr is None:
+                    continue
                 if not rr.invoice.can_autorefund:
                     # How did we end up in the queue?!
                     raise CommandError("Invoice {0} listed for refund, but provider is not capable of refunds!".format(r.invoice.id))
