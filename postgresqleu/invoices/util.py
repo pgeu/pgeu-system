@@ -295,8 +295,22 @@ def _trunc_string(s, length):
     return s[:length - 3] + "..."
 
 
-class RefundBalanceError(ValueError):
+class RefundValidationError(ValueError):
     pass
+
+
+def validate_refund_balance(invoice, amount, vatamount, exclude_refund=None):
+    if amount <= 0 or vatamount < 0:
+        raise RefundValidationError("Enter a positive refund amount and nonnegative VAT.")
+
+    refunds = invoice.invoicerefund_set.all()
+    if exclude_refund is not None:
+        refunds = refunds.exclude(pk=exclude_refund)
+    already = refunds.aggregate(amount=Coalesce(Sum('amount'), Decimal(0)), vatamount=Coalesce(Sum('vatamount'), Decimal(0)))
+    if vatamount > invoice.total_vat - already['vatamount']:
+        raise RefundValidationError("The refund exceeds the remaining VAT on this invoice.")
+    if amount > invoice.total_amount - invoice.total_vat - already['amount']:
+        raise RefundValidationError("The refund exceeds the remaining amount excluding VAT on this invoice.")
 
 
 class InvoiceManager(object):
@@ -529,22 +543,16 @@ class InvoiceManager(object):
         return False
 
     @transaction.atomic
-    def refund_invoice(self, invoice, reason, amount, vatamount, vatrate):
+    def refund_invoice(self, invoice, reason, amount, vatamount, vatrate, expected_autorefund=None):
         # Initiate a refund of an invoice if there is a payment provider that supports it.
         # Otherwise, flag the invoice as refunded, and assume the user took care of it manually.
 
-        if amount < 0 or vatamount < 0:
-            raise Exception("Can't refund negative amounts!")
-        elif amount == 0:
-            raise Exception("Cant' refund zero amount!")
-
         # Serialize refund creation per invoice without blocking foreign key checks.
         invoice = Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
-        already = invoice.invoicerefund_set.all().aggregate(amount=Coalesce(Sum('amount'), Decimal(0)), vatamount=Coalesce(Sum('vatamount'), Decimal(0)))
-        if vatamount > invoice.total_vat - already['vatamount']:
-            raise RefundBalanceError("The refund exceeds the remaining VAT on this invoice.")
-        if amount > invoice.total_amount - invoice.total_vat - already['amount']:
-            raise RefundBalanceError("The refund exceeds the remaining amount excluding VAT on this invoice.")
+        validate_refund_balance(invoice, amount, vatamount)
+        autorefund = invoice.can_autorefund
+        if expected_autorefund is not None and autorefund != expected_autorefund:
+            raise RefundValidationError("The refund method changed. Reload the invoice and confirm again.")
 
         r = InvoiceRefund(invoice=invoice, reason=reason, amount=amount, vatamount=vatamount, vatrate=vatrate)
         r.save()
@@ -553,7 +561,7 @@ class InvoiceManager(object):
                        txt='Registered refund of {0}{1}'.format(settings.CURRENCY_SYMBOL, amount + vatamount)).save()
 
         wrapper = InvoiceWrapper(invoice)
-        if invoice.can_autorefund:
+        if autorefund:
             # Send an initial notice to the user.
             wrapper.email_refund_initiated(r)
 

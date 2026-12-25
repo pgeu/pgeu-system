@@ -39,7 +39,7 @@ from .models import MessagingProvider
 from .models import RefundPattern
 
 from postgresqleu.invoices.models import Invoice
-from postgresqleu.invoices.util import InvoiceManager, RefundBalanceError
+from postgresqleu.invoices.util import InvoiceManager, RefundValidationError
 from postgresqleu.confsponsor.util import get_sponsor_dashboard_data
 from postgresqleu.confsponsor.util import sponsorleveldata, sponsorclaimsdata, sponsorclaimsfile
 from postgresqleu.confsponsor.models import PurchasedVoucher, Sponsor
@@ -579,8 +579,9 @@ def multireg_refund(request, urlname, bulkid):
         if form.is_valid() and form.is_confirmed():
             manager = InvoiceManager()
             try:
-                manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'], form.cleaned_data['vatamount'], conference.vat_registrations)
-            except RefundBalanceError as exc:
+                manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'] or 0,
+                                       form.cleaned_data.get('vatamount') or 0, conference.vat_registrations)
+            except RefundValidationError as exc:
                 messages.error(request, str(exc))
                 return HttpResponseRedirect(".")
 
@@ -745,7 +746,7 @@ def prepaidorder_refund(request, urlname, orderid):
             manager = InvoiceManager()
             try:
                 manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
-            except RefundBalanceError as exc:
+            except RefundValidationError as exc:
                 messages.error(request, str(exc))
                 return HttpResponseRedirect(".")
 

@@ -20,7 +20,7 @@ from postgresqleu.util.time import today_global
 from .models import Invoice, InvoiceRow, InvoiceHistory, InvoicePaymentMethod, VatRate
 from .models import InvoiceRefund
 from .forms import InvoiceForm, InvoiceRowForm, RefundForm
-from .util import InvoiceWrapper, InvoiceManager, InvoicePresentationWrapper, RefundBalanceError
+from .util import InvoiceWrapper, InvoiceManager, InvoicePresentationWrapper, RefundValidationError
 from .payment import PaymentMethodWrapper
 
 
@@ -307,11 +307,11 @@ def refundinvoice(request, invoicenum):
             mgr = InvoiceManager()
             try:
                 mgr.refund_invoice(invoice, form.cleaned_data['reason'], Decimal(form.cleaned_data['amount']),
-                                   vatamount, form.cleaned_data['vatrate'])
-            except RefundBalanceError as exc:
+                                   vatamount, form.cleaned_data['vatrate'], expected_autorefund=form.autorefund)
+            except RefundValidationError as exc:
                 form.add_error(None, str(exc))
             else:
-                if invoice.can_autorefund:
+                if form.autorefund:
                     messages.info(request, "Refund initiated.")
                 else:
                     messages.info(request, "Refund flagged.")

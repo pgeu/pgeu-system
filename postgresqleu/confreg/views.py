@@ -77,7 +77,7 @@ from postgresqleu.invoices.util import InvoiceWrapper
 from postgresqleu.confwiki.models import Wikipage
 from postgresqleu.confsponsor.models import Sponsor, ScannedAttendee, PurchasedVoucher
 from postgresqleu.confsponsor.invoicehandler import create_voucher_invoice, get_sponsor_invoice_address
-from postgresqleu.invoices.util import InvoiceManager, InvoicePresentationWrapper, RefundBalanceError
+from postgresqleu.invoices.util import InvoiceManager, InvoicePresentationWrapper, RefundValidationError
 from postgresqleu.invoices.models import Invoice, InvoiceProcessor
 from postgresqleu.util.jsonutil import JsonSerializer
 from postgresqleu.util.db import exec_to_dict, exec_to_grouped_dict, exec_to_keyed_dict
@@ -4083,7 +4083,7 @@ def _admin_registration_cancel(request, conference, redirurl, regs):
                             # OK, looks good. Start by refunding the invoice.
                             try:
                                 manager.refund_invoice(invoice, reason, to_refund, to_refund_vat, conference.vat_registrations)
-                            except RefundBalanceError as exc:
+                            except RefundValidationError as exc:
                                 raise RegCancelException(reg, str(exc)) from exc
 
                         # Then cancel the actual registration (regardless of invoice)

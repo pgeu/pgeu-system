@@ -1797,8 +1797,6 @@ def sponsor_admin_refund(request, confurlname, sponsorid):
 
                         oplog.write("Sponsorship canceled, notifications sent to {} managers.\n".format(len(managers)))
 
-                        sponsor.delete()
-                        messages.info(request, "Canceled and removed sponsor {}".format(sponsorname))
                     else:
                         oplog.write("Refunding sponsorship for {} WITHOUT canceling the sponsorship.\n".format(sponsorname))
 
@@ -1836,10 +1834,13 @@ def sponsor_admin_refund(request, confurlname, sponsorid):
                         oplog.getvalue(),
                     )
 
+                    if form.cleaned_data['cancelmethod'] == "0":
+                        sponsor.delete()
                     transaction.savepoint_commit(spoint)
 
                     if form.cleaned_data['cancelmethod'] == "0":
                         # Sponsorship canceled, so we need to redirect to sponsorship dashboard
+                        messages.info(request, "Canceled and removed sponsor {}".format(sponsorname))
                         return HttpResponseRedirect("../../")
                     else:
                         # Sponsorship not actually canceled, so redirect back to sponsor
