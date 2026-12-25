@@ -4006,8 +4006,8 @@ def _admin_registration_cancel(request, conference, redirurl, regs):
 
             spoint = transaction.savepoint()
             try:
-                if pattern and len(regs) > 1:
-                    # Acquire shared invoice locks in a stable order across bulk cancellations.
+                if pattern:
+                    # Check cancellation eligibility under the same ordered invoice locks as refund creation.
                     invoice_ids = {
                         reg.invoice_id or (reg.bulkpayment.invoice_id if reg.bulkpayment_id else None)
                         for reg in regs if reg.payconfirmedat
@@ -4080,7 +4080,11 @@ def _admin_registration_cancel(request, conference, redirurl, regs):
                                 raise RegCancelException(reg, "Attempt to refund {0}, which is more than remaing {1}".format(to_refund, invoice.total_refunds['remaining']['amount']))
                             if to_refund_vat > invoice.total_refunds['remaining']['vatamount']:
                                 raise RegCancelException(reg, "Attempt to refund VAT {0}, which is more than remaining {1}".format(to_refund_vat, invoice.total_refunds['remaining']['vatamount']))
-                            # OK, looks good. Start by refunding the invoice.
+                            if not ConferenceRegistration.objects.filter(
+                                pk=reg.pk, canceledat__isnull=True, invoice_id=reg.invoice_id, bulkpayment_id=reg.bulkpayment_id,
+                            ).exists():
+                                raise RegCancelException(reg, "This registration has already changed.")
+
                             try:
                                 manager.refund_invoice(invoice, reason, to_refund, to_refund_vat, conference.vat_registrations)
                             except RefundValidationError as exc:

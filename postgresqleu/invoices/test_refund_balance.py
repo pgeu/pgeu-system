@@ -98,23 +98,21 @@ class RefundBalanceTests(TransactionTestCase):
         self.assertContains(response, 'The refund method changed.')
         self.assertFalse(invoice.invoicerefund_set.exists())
 
-    def test_django_admin_applies_the_same_balance_rule(self):
+    def test_django_admin_only_changes_the_reason(self):
         invoice = self.create_invoice(vat=0)
         self.client.force_login(User.objects.create_superuser(username='refund-manager'))
-        data = {'invoice': invoice.pk, 'amount': 60, 'vatamount': 0, '_save': 'Save'}
-        url = '/admin/django/invoices/invoicerefund/add/'
-        self.assertEqual(self.client.post(url, data).status_code, 302)
-        response = self.client.post(url, data)
-        self.assertContains(response, 'The refund exceeds the remaining amount excluding VAT')
-        self.assertEqual(invoice.invoicerefund_set.count(), 1)
-
-        refund = invoice.invoicerefund_set.get()
+        refund = InvoiceRefund.objects.create(
+            invoice=invoice, amount=60, vatamount=0, issued=timezone.now(), payment_reference='fixture',
+        )
+        self.assertEqual(self.client.get('/admin/django/invoices/invoicerefund/add/').status_code, 403)
         url = '/admin/django/invoices/invoicerefund/{}/change/'.format(refund.pk)
-        self.assertEqual(self.client.post(url, {**data, 'amount': 90}).status_code, 302)
-        response = self.client.post(url, {**data, 'amount': 110})
-        self.assertContains(response, 'The refund exceeds the remaining amount excluding VAT')
+        self.assertEqual(self.client.post(url, {'reason': 'Record updated', '_save': 'Save'}).status_code, 302)
         refund.refresh_from_db()
-        self.assertEqual(refund.amount, 90)
+        self.assertEqual(refund.reason, 'Record updated')
+        self.assertEqual(refund.amount, 60)
+        self.assertEqual(refund.payment_reference, 'fixture')
+        self.assertIsNotNone(refund.issued)
+        self.assertEqual(self.client.get('/admin/django/invoices/invoicerefund/{}/delete/'.format(refund.pk)).status_code, 403)
 
     def test_sponsorship_remains_visible_if_refund_is_rejected(self):
         invoice = self.create_invoice(vat=0)

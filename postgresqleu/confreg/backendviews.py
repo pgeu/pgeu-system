@@ -526,6 +526,10 @@ def pendinginvoices_cancel(request, urlname, invoiceid):
         form = ConferenceInvoiceCancelForm(data=request.POST)
         if form.is_valid() and form.is_confirmed():
             manager = InvoiceManager()
+            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+            if not BulkPayment.objects.filter(pk=bulkpay.pk, invoice=invoice).exists():
+                messages.error(request, "The bulk payment has already changed.")
+                return HttpResponseRedirect("../../")
             try:
                 manager.cancel_invoice(invoice, form.cleaned_data['reason'], request.user.username)
                 messages.info(request, 'Invoice {} canceled.'.format(invoice.id))
@@ -583,7 +587,7 @@ def multireg_refund(request, urlname, bulkid):
                                        form.cleaned_data.get('vatamount') or 0, conference.vat_registrations)
             except RefundValidationError as exc:
                 messages.error(request, str(exc))
-                return HttpResponseRedirect(".")
+                return HttpResponseRedirect("../../")
 
             send_conference_notification(
                 conference,
@@ -744,11 +748,15 @@ def prepaidorder_refund(request, urlname, orderid):
         if form.is_valid():
             # Actually issue the refund
             manager = InvoiceManager()
+            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+            if not PurchasedVoucher.objects.filter(pk=order.pk, invoice=invoice).exists():
+                messages.error(request, "The voucher order has already changed.")
+                return HttpResponseRedirect("../../")
             try:
                 manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
             except RefundValidationError as exc:
                 messages.error(request, str(exc))
-                return HttpResponseRedirect(".")
+                return HttpResponseRedirect("../../")
 
             send_conference_notification(
                 conference,

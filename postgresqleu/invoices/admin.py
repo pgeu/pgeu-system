@@ -1,12 +1,10 @@
 from django.contrib import admin
-from django.forms import ModelForm
 from django.forms import ValidationError
 
 from postgresqleu.util.forms import ConcurrentProtectedModelForm
 
 from .models import Invoice, InvoiceLog, InvoiceProcessor, InvoicePaymentMethod
 from .models import InvoiceRefund, VatRate
-from .util import RefundValidationError, validate_refund_balance
 
 
 class InvoiceAdminForm(ConcurrentProtectedModelForm):
@@ -67,42 +65,20 @@ class InvoiceLogAdmin(admin.ModelAdmin):
     list_display = ('timestamp', 'message_trunc', 'sent',)
 
 
-class InvoiceRefundAdminForm(ModelForm):
-    balance_fields = {'invoice', 'amount', 'vatamount'}
-
-    class Meta:
-        model = InvoiceRefund
-        fields = '__all__'
-
-    def clean(self):
-        data = super().clean()
-        if not self.balance_fields.issubset(data) or (self.instance.pk and self.balance_fields.isdisjoint(self.changed_data)):
-            return data
-
-        # Django wraps the admin POST, including form validation and save, in one transaction.
-        invoice = Invoice.objects.select_for_update(no_key=True).get(pk=data['invoice'].pk)
-        try:
-            validate_refund_balance(invoice, data['amount'], data['vatamount'], exclude_refund=self.instance.pk)
-        except RefundValidationError as exc:
-            raise ValidationError(str(exc)) from exc
-        return data
-
-
 class InvoiceRefundAdmin(admin.ModelAdmin):
     list_display = ('registered', 'issued', 'completed', 'amount', 'vatamount', 'reason')
     exclude = ['refund_pdf', ]
-    form = InvoiceRefundAdminForm
+    readonly_fields = ('invoice', 'amount', 'vatamount', 'vatrate', 'registered', 'issued', 'completed', 'payment_reference')
+
+    def has_add_permission(self, request):
+        # Use the invoice refund workflow to create refund records.
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     def save_model(self, request, obj, form, change):
-        if change:
-            # A metadata edit must not write back stale balances or invoice assignments.
-            changed_fields = set(form.changed_data)
-            if changed_fields & form.balance_fields:
-                # Save the invoice and both amounts together, as validated by the form.
-                changed_fields.update(form.balance_fields)
-            obj.save(update_fields=changed_fields)
-        else:
-            super().save_model(request, obj, form, change)
+        obj.save(update_fields=['reason'])
 
 
 class InvoicePaymentMethodAdmin(admin.ModelAdmin):
