@@ -39,7 +39,7 @@ from .models import MessagingProvider
 from .models import RefundPattern
 
 from postgresqleu.invoices.models import Invoice
-from postgresqleu.invoices.util import InvoiceManager
+from postgresqleu.invoices.util import InvoiceManager, RefundBalanceError
 from postgresqleu.confsponsor.util import get_sponsor_dashboard_data
 from postgresqleu.confsponsor.util import sponsorleveldata, sponsorclaimsdata, sponsorclaimsfile
 from postgresqleu.confsponsor.models import PurchasedVoucher, Sponsor
@@ -578,7 +578,11 @@ def multireg_refund(request, urlname, bulkid):
         form = BulkPaymentRefundForm(invoice, data=request.POST)
         if form.is_valid() and form.is_confirmed():
             manager = InvoiceManager()
-            manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'], form.cleaned_data['vatamount'], conference.vat_registrations)
+            try:
+                manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'], form.cleaned_data['vatamount'], conference.vat_registrations)
+            except RefundBalanceError as exc:
+                messages.error(request, str(exc))
+                return HttpResponseRedirect(".")
 
             send_conference_notification(
                 conference,
@@ -739,7 +743,11 @@ def prepaidorder_refund(request, urlname, orderid):
         if form.is_valid():
             # Actually issue the refund
             manager = InvoiceManager()
-            manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
+            try:
+                manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
+            except RefundBalanceError as exc:
+                messages.error(request, str(exc))
+                return HttpResponseRedirect(".")
 
             send_conference_notification(
                 conference,
