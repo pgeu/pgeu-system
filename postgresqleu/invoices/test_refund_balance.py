@@ -9,7 +9,7 @@ from django.db import connections, transaction
 from django.test import TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
-from postgresqleu.confreg.models import Conference, ConferenceSeries
+from postgresqleu.confreg.models import BulkPayment, Conference, ConferenceSeries
 from postgresqleu.confsponsor.models import Sponsor, SponsorshipLevel
 
 from .models import Invoice, InvoiceRefund
@@ -21,6 +21,12 @@ class RefundBalanceTests(TransactionTestCase):
         return Invoice.objects.create(
             invoicedate=timezone.now(), duedate=timezone.now(), paidat=timezone.now(),
             total_amount=100, total_vat=vat,
+        )
+
+    def create_conference(self):
+        return Conference.objects.create(
+            series=ConferenceSeries.objects.create(name='Test series'), urlname='example',
+            startdate=date(2030, 1, 1), enddate=date(2030, 1, 2),
         )
 
     @skipUnlessDBFeature('has_select_for_no_key_update')
@@ -116,10 +122,7 @@ class RefundBalanceTests(TransactionTestCase):
 
     def test_sponsorship_remains_visible_if_refund_is_rejected(self):
         invoice = self.create_invoice(vat=0)
-        conference = Conference.objects.create(
-            series=ConferenceSeries.objects.create(name='Test series'), urlname='example',
-            startdate=date(2030, 1, 1), enddate=date(2030, 1, 2),
-        )
+        conference = self.create_conference()
         level = SponsorshipLevel.objects.create(
             conference=conference, levelname='Sponsor', urlname='sponsor', levelcost=100, paymentdueby=conference.enddate,
         )
@@ -136,3 +139,40 @@ class RefundBalanceTests(TransactionTestCase):
         self.assertContains(response, 'Balance changed')
         self.assertNotContains(response, 'Canceled and removed sponsor')
         self.assertTrue(Sponsor.objects.filter(pk=sponsor.pk, invoice=invoice).exists())
+
+    def test_staff_can_still_cancel_a_pending_invoice(self):
+        invoice = self.create_invoice(vat=0)
+        invoice.paidat = None
+        invoice.save(update_fields=['paidat'])
+        user = User.objects.create_superuser(username='refund-manager')
+        self.client.force_login(user)
+        BulkPayment.objects.create(conference=self.create_conference(), invoice=invoice, user=user, numregs=2)
+        with patch.object(InvoiceWrapper, 'email_cancellation'):
+            response = self.client.post(
+                '/events/admin/example/pendinginvoices/{}/cancel/'.format(invoice.pk),
+                {'reason': 'Duplicate invoice', 'submit': 'Confirm and cancel invoice'},
+            )
+        self.assertRedirects(response, '/events/admin/example/pendinginvoices/', fetch_redirect_response=False)
+        invoice.refresh_from_db()
+        self.assertTrue(invoice.deleted)
+
+    def test_bulk_refund_checks_order_again_after_form_validation(self):
+        user = User.objects.create_superuser(username='refund-manager')
+        self.client.force_login(user)
+        invoice = self.create_invoice(vat=0)
+        order = BulkPayment.objects.create(conference=self.create_conference(), invoice=invoice, user=user, numregs=2)
+        select_for_update = Invoice.objects.select_for_update
+
+        def lock_invoice(*args, **kwargs):
+            # Simulate the order disappearing while the confirmed request waits for the invoice.
+            BulkPayment.objects.filter(pk=order.pk).delete()
+            return select_for_update(*args, **kwargs)
+
+        with patch.object(Invoice.objects, 'select_for_update', side_effect=lock_invoice), \
+                patch.object(InvoiceManager, 'refund_invoice') as refund:
+            response = self.client.post(
+                '/events/admin/example/multiregs/{}/refund/'.format(order.pk),
+                {'amount': 10, 'submit': 'Confirm and refund'},
+            )
+        self.assertRedirects(response, '/events/admin/example/multiregs/', fetch_redirect_response=False)
+        refund.assert_not_called()

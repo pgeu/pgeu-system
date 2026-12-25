@@ -526,10 +526,6 @@ def pendinginvoices_cancel(request, urlname, invoiceid):
         form = ConferenceInvoiceCancelForm(data=request.POST)
         if form.is_valid() and form.is_confirmed():
             manager = InvoiceManager()
-            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
-            if not BulkPayment.objects.filter(pk=bulkpay.pk, invoice=invoice).exists():
-                messages.error(request, "The bulk payment has already changed.")
-                return HttpResponseRedirect("../../")
             try:
                 manager.cancel_invoice(invoice, form.cleaned_data['reason'], request.user.username)
                 messages.info(request, 'Invoice {} canceled.'.format(invoice.id))
@@ -581,6 +577,11 @@ def multireg_refund(request, urlname, bulkid):
     if request.method == 'POST':
         form = BulkPaymentRefundForm(invoice, data=request.POST)
         if form.is_valid() and form.is_confirmed():
+            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+            if not BulkPayment.objects.filter(pk=bulkpay.pk, invoice=invoice, conferenceregistration__isnull=True).exists():
+                messages.error(request, "The bulk payment has already changed.")
+                return HttpResponseRedirect("../../")
+
             manager = InvoiceManager()
             try:
                 manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'] or 0,
