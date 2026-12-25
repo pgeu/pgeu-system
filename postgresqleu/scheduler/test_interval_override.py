@@ -59,3 +59,27 @@ class IntervalOverrideTests(TestCase):
         run_job.assert_called_once()
         self.assertEqual(self.job.nextrun, now + self.job.scheduled_interval)
         self.assertTrue(self.job.enabled)
+
+    def test_worker_can_wait_after_a_trigger_only_job_with_a_legacy_override(self):
+        class WaitReached(Exception):
+            pass
+
+        ScheduledJob.objects.update(enabled=False)
+        now = timezone.now()
+        self.job.scheduled_interval = None
+        self.job.nextrun = now - timedelta(minutes=1)
+        self.job.override_interval = timedelta(seconds=-30)
+        self.job.save()
+        command = Command()
+        with patch('django.utils.timezone.now', return_value=now), \
+                patch('postgresqleu.scheduler.management.commands.scheduled_jobs_runner.load_command_class',
+                      return_value=SimpleNamespace(ScheduledJob=object())), \
+                patch.object(command, 'run_job', return_value=True) as run_job, \
+                patch.object(command, 'wait_for_notification', side_effect=WaitReached) as wait:
+            with self.assertRaises(WaitReached):
+                command.inner_handle()
+        self.job.refresh_from_db()
+        run_job.assert_called_once()
+        wait.assert_called_once_with(600)
+        self.assertIsNone(self.job.nextrun)
+        self.assertTrue(self.job.enabled)
