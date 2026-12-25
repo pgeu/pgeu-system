@@ -438,27 +438,30 @@ class ConferenceFeedbackForm(forms.Form):
         super(ConferenceFeedbackForm, self).__init__(*args, **kwargs)
 
         # Now add our custom fields
+        self.question_groups = []
         for q in questions:
+            name = 'question_%s' % q.id
             if q.isfreetext:
                 if q.textchoices:
-                    self.fields['question_%s' % q.id] = forms.ChoiceField(widget=RadioSelect,
-                                                                          choices=[(x, x) for x in q.textchoices.split(";")],
-                                                                          label=q.question,
-                                                                          initial=self.get_answer_text(responses, q.id))
+                    self.fields[name] = forms.ChoiceField(
+                        widget=RadioSelect, choices=[(x, x) for x in q.textchoices.split(";")],
+                        label=q.question, initial=self.get_answer_text(responses, q.id),
+                    )
                 else:
-                    self.fields['question_%s' % q.id] = forms.CharField(widget=forms.widgets.Textarea,
-                                                                        label=q.question,
-                                                                        required=False,
-                                                                        initial=self.get_answer_text(responses, q.id))
+                    self.fields[name] = forms.CharField(widget=forms.widgets.Textarea,
+                                                       label=q.question, required=False,
+                                                       initial=self.get_answer_text(responses, q.id))
             else:
-                self.fields['question_%s' % q.id] = forms.ChoiceField(widget=RadioSelect,
-                                                                      choices=rating_choices,
-                                                                      label=q.question,
-                                                                      initial=self.get_answer_num(responses, q.id))
+                self.fields[name] = forms.ChoiceField(
+                    widget=RadioSelect, choices=rating_choices, label=q.question,
+                    initial=self.get_answer_num(responses, q.id),
+                )
 
-            # Overload fieldset on help_text. Really really really ugly, but a way to get the fieldset
-            # out into the form without having to subclass things.
-            self.fields['question_%s' % q.id].help_text = q.newfieldset
+            # Keep help_text available to conference skins that use it for the section title.
+            self.fields[name].help_text = q.newfieldset
+            if q.newfieldset or not self.question_groups:
+                self.question_groups.append((q.newfieldset, []))
+            self.question_groups[-1][1].append(self[name])
 
     def get_answer_text(self, responses, id):
         for r in responses:

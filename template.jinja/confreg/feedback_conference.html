@@ -27,20 +27,28 @@
 <p><b style="color:red;">Note! This form contains errors and has not been saved!</b></p>
 {% endif %}
 <form method="post" action=".">{{ csrf_input }}
-{%for field in form %}
-{%if field.help_text%}
-{%if not loop.first %}
-</fieldset>
-{%endif%}
+{%for heading, fields in form.question_groups%}
+{%if heading%}
 <fieldset class="feedbackfieldset">
- <legend>{{field.help_text}}</legend>
+ <legend id="{{fields[0].auto_id}}_helptext">{{heading}}</legend>
 {%endif%}
+{%for field in fields%}
+{%if field.use_fieldset%}
+ <fieldset class="feedbackRow"{%if field.aria_describedby%} aria-describedby="{{field.aria_describedby}}"{%endif%}>
+  {{field.legend_tag(attrs={"class": "feedbackRowHead"})}}
+  <div class="feedbackRowField">{{field.errors}}{{field}}</div>
+ </fieldset>
+{%else%}
  <div class="feedbackRow">
   <div class="feedbackRowHead">{{field.label_tag()}}</div>
   <div class="feedbackRowField">{{field.errors}}{{field}}</div>
  </div>
+{%endif%}
 {%endfor%}
+{%if heading%}
 </fieldset>
+{%endif%}
+{%endfor%}
 <input type="submit" value="Save">
 </form>
 
