@@ -112,7 +112,10 @@ class RefundBalanceTests(TransactionTestCase):
         )
         self.assertEqual(self.client.get('/admin/django/invoices/invoicerefund/add/').status_code, 403)
         url = '/admin/django/invoices/invoicerefund/{}/change/'.format(refund.pk)
-        self.assertEqual(self.client.post(url, {'reason': 'Record updated', '_save': 'Save'}).status_code, 302)
+        admin_form = self.client.get(url).context['adminform'].form
+        self.assertEqual(self.client.post(url, {
+            'reason': 'Record updated', '_validator': admin_form['_validator'].value(), '_save': 'Save',
+        }).status_code, 302)
         refund.refresh_from_db()
         self.assertEqual(refund.reason, 'Record updated')
         self.assertEqual(refund.amount, 60)
