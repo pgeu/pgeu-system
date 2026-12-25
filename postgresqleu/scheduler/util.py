@@ -50,7 +50,8 @@ def reschedule_job(job, save=True, notify=False):
 
     newtime = None
     # First check for overrides
-    if job.override_interval:
+    # Treat a stored negative override like an unset value so old jobs can recover.
+    if job.override_interval is not None and job.override_interval > timedelta(0):
         newtime = job.last_run_or_skip(timezone.now()) + job.override_interval
     elif job.override_times:
         newtime = _get_next_time(job.override_times)

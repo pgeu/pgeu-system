@@ -1,3 +1,7 @@
+from datetime import timedelta
+
+from django.core.exceptions import ValidationError
+
 from postgresqleu.util.backendforms import BackendForm
 from .models import ScheduledJob
 
@@ -31,6 +35,8 @@ class ScheduledJobForm(BackendForm):
 
     def clean_override_interval(self):
         val = self.cleaned_data.get('override_interval')
+        if val is not None and val < timedelta(0):
+            raise ValidationError("The override interval cannot be negative.")
         if val == self.instance.scheduled_interval:
             val = None
         return val
