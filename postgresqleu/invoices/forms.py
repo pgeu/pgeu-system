@@ -132,8 +132,9 @@ class RefundForm(ConfirmFormMixin, forms.Form):
 
     def clean(self):
         cleaned_data = super().clean()
-        if cleaned_data['vatrate'] and 'amount' in cleaned_data:
-            vatamount = (Decimal(cleaned_data['amount']) * cleaned_data['vatrate'].vatpercent / Decimal(100)).quantize(Decimal('0.01'))
+        vatrate = cleaned_data.get('vatrate')
+        if vatrate and 'amount' in cleaned_data:
+            vatamount = (Decimal(cleaned_data['amount']) * vatrate.vatpercent / Decimal(100)).quantize(Decimal('0.01'))
             if vatamount > self.invoice.total_refunds['remaining']['vatamount']:
                 self.add_error('vatrate', 'Unable to refund, VAT amount mismatch')
         return cleaned_data
