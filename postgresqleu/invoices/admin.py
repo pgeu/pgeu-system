@@ -68,6 +68,17 @@ class InvoiceLogAdmin(admin.ModelAdmin):
 class InvoiceRefundAdmin(admin.ModelAdmin):
     list_display = ('registered', 'issued', 'completed', 'amount', 'vatamount', 'reason')
     exclude = ['refund_pdf', ]
+    readonly_fields = ('invoice', 'amount', 'vatamount', 'vatrate', 'registered', 'issued', 'completed', 'payment_reference')
+
+    def has_add_permission(self, request):
+        # Use the invoice refund workflow to create refund records.
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.save(update_fields=['reason'])
 
 
 class InvoicePaymentMethodAdmin(admin.ModelAdmin):

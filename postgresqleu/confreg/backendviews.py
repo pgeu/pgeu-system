@@ -39,7 +39,7 @@ from .models import MessagingProvider
 from .models import RefundPattern
 
 from postgresqleu.invoices.models import Invoice
-from postgresqleu.invoices.util import InvoiceManager
+from postgresqleu.invoices.util import InvoiceManager, RefundValidationError
 from postgresqleu.confsponsor.util import get_sponsor_dashboard_data
 from postgresqleu.confsponsor.util import sponsorleveldata, sponsorclaimsdata, sponsorclaimsfile
 from postgresqleu.confsponsor.models import PurchasedVoucher, Sponsor
@@ -577,8 +577,18 @@ def multireg_refund(request, urlname, bulkid):
     if request.method == 'POST':
         form = BulkPaymentRefundForm(invoice, data=request.POST)
         if form.is_valid() and form.is_confirmed():
+            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+            if not BulkPayment.objects.filter(pk=bulkpay.pk, invoice=invoice, conferenceregistration__isnull=True).exists():
+                messages.error(request, "The bulk payment has already changed.")
+                return HttpResponseRedirect("../../")
+
             manager = InvoiceManager()
-            manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'], form.cleaned_data['vatamount'], conference.vat_registrations)
+            try:
+                manager.refund_invoice(invoice, 'Multi registration refunded', form.cleaned_data['amount'] or 0,
+                                       form.cleaned_data.get('vatamount') or 0, conference.vat_registrations)
+            except RefundValidationError as exc:
+                messages.error(request, str(exc))
+                return HttpResponseRedirect("../../")
 
             send_conference_notification(
                 conference,
@@ -739,7 +749,15 @@ def prepaidorder_refund(request, urlname, orderid):
         if form.is_valid():
             # Actually issue the refund
             manager = InvoiceManager()
-            manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
+            Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+            if not PurchasedVoucher.objects.filter(pk=order.pk, invoice=invoice).exists():
+                messages.error(request, "The voucher order has already changed.")
+                return HttpResponseRedirect("../../")
+            try:
+                manager.refund_invoice(invoice, 'Prepaid order refunded', invoice.total_amount - invoice.total_vat, invoice.total_vat, conference.vat_registrations)
+            except RefundValidationError as exc:
+                messages.error(request, str(exc))
+                return HttpResponseRedirect("../../")
 
             send_conference_notification(
                 conference,

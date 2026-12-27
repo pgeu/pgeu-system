@@ -77,8 +77,8 @@ from postgresqleu.invoices.util import InvoiceWrapper
 from postgresqleu.confwiki.models import Wikipage
 from postgresqleu.confsponsor.models import Sponsor, ScannedAttendee, PurchasedVoucher
 from postgresqleu.confsponsor.invoicehandler import create_voucher_invoice, get_sponsor_invoice_address
-from postgresqleu.invoices.util import InvoiceManager, InvoicePresentationWrapper
-from postgresqleu.invoices.models import InvoiceProcessor
+from postgresqleu.invoices.util import InvoiceManager, InvoicePresentationWrapper, RefundValidationError
+from postgresqleu.invoices.models import Invoice, InvoiceProcessor
 from postgresqleu.util.jsonutil import JsonSerializer
 from postgresqleu.util.db import exec_to_dict, exec_to_grouped_dict, exec_to_keyed_dict
 from postgresqleu.util.db import exec_no_result, exec_to_list, exec_to_scalar, conditional_exec_to_scalar
@@ -4006,6 +4006,14 @@ def _admin_registration_cancel(request, conference, redirurl, regs):
 
             spoint = transaction.savepoint()
             try:
+                if pattern:
+                    # Check cancellation eligibility under the same ordered invoice locks as refund creation.
+                    invoice_ids = {
+                        reg.invoice_id or (reg.bulkpayment.invoice_id if reg.bulkpayment_id else None)
+                        for reg in regs if reg.payconfirmedat
+                    }
+                    list(Invoice.objects.select_for_update(no_key=True).filter(pk__in=invoice_ids).order_by('pk').values_list('pk', flat=True))
+
                 # Loop over all registrations and cancel them one by one
                 for reg in regs:
                     if method == form.Methods.NO_REFUND:
@@ -4072,8 +4080,15 @@ def _admin_registration_cancel(request, conference, redirurl, regs):
                                 raise RegCancelException(reg, "Attempt to refund {0}, which is more than remaing {1}".format(to_refund, invoice.total_refunds['remaining']['amount']))
                             if to_refund_vat > invoice.total_refunds['remaining']['vatamount']:
                                 raise RegCancelException(reg, "Attempt to refund VAT {0}, which is more than remaining {1}".format(to_refund_vat, invoice.total_refunds['remaining']['vatamount']))
-                            # OK, looks good. Start by refunding the invoice.
-                            manager.refund_invoice(invoice, reason, to_refund, to_refund_vat, conference.vat_registrations)
+                            if not ConferenceRegistration.objects.filter(
+                                pk=reg.pk, canceledat__isnull=True, invoice_id=reg.invoice_id, bulkpayment_id=reg.bulkpayment_id,
+                            ).exists():
+                                raise RegCancelException(reg, "This registration has already changed.")
+
+                            try:
+                                manager.refund_invoice(invoice, reason, to_refund, to_refund_vat, conference.vat_registrations)
+                            except RefundValidationError as exc:
+                                raise RegCancelException(reg, str(exc)) from exc
 
                         # Then cancel the actual registration (regardless of invoice)
                         cancel_registration(reg, reason=reason, user=request.user)

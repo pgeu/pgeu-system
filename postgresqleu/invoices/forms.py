@@ -115,17 +115,18 @@ class RefundForm(ConfirmFormMixin, forms.Form):
 
     @property
     def confirm_what(self):
-        return 'issue refund' if self.invoice.can_autorefund else 'flag as refunded'
+        return 'issue refund' if self.autorefund else 'flag as refunded'
 
     @property
     def confirm_text(self):
-        if self.invoice.can_autorefund:
+        if self.autorefund:
             return "Please confirm that you want to generate an <b>automatic</b> refund of this invoice."
         else:
             return "Please confirm that you have <b>already</b> manually refunded this invoice."
 
     def __init__(self, invoice, *args, **kwargs):
         self.invoice = invoice
+        self.autorefund = invoice.can_autorefund
         super(RefundForm, self).__init__(*args, **kwargs)
 
         self.fields['amount'].validators.append(MaxValueValidator(invoice.total_refunds['remaining']['amount']))

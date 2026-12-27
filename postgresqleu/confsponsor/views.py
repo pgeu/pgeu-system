@@ -32,7 +32,8 @@ from postgresqleu.util.decorators import superuser_required
 from postgresqleu.util.request import get_int_or_error
 from postgresqleu.util.time import today_global
 from postgresqleu.util.tar import generate_streaming_tar
-from postgresqleu.invoices.util import InvoiceWrapper, InvoiceManager
+from postgresqleu.invoices.models import Invoice
+from postgresqleu.invoices.util import InvoiceWrapper, InvoiceManager, RefundValidationError
 from postgresqleu.digisign.pdfutil import fill_pdf_fields, pdf_watermark_preview
 from postgresqleu.digisign.models import DigisignDocument, DigisignLog
 from postgresqleu.scheduler.util import trigger_immediate_job_run
@@ -1741,6 +1742,10 @@ def sponsor_admin_refund(request, confurlname, sponsorid):
                 spoint = transaction.savepoint()
                 try:
                     oplog = io.StringIO()
+                    if invoice and form.cleaned_data['refundamount'] != "2":
+                        Invoice.objects.select_for_update(no_key=True).get(pk=invoice.pk)
+                        if not Sponsor.objects.filter(pk=sponsorid, invoice=invoice).exists():
+                            raise RefundValidationError("This sponsorship has already changed.")
 
                     # Start by canceling the sponsorship, if set to
                     if form.cleaned_data['cancelmethod'] == "0":
@@ -1797,8 +1802,6 @@ def sponsor_admin_refund(request, confurlname, sponsorid):
 
                         oplog.write("Sponsorship canceled, notifications sent to {} managers.\n".format(len(managers)))
 
-                        sponsor.delete()
-                        messages.info(request, "Canceled and removed sponsor {}".format(sponsorname))
                     else:
                         oplog.write("Refunding sponsorship for {} WITHOUT canceling the sponsorship.\n".format(sponsorname))
 
@@ -1836,10 +1839,13 @@ def sponsor_admin_refund(request, confurlname, sponsorid):
                         oplog.getvalue(),
                     )
 
+                    if form.cleaned_data['cancelmethod'] == "0":
+                        sponsor.delete()
                     transaction.savepoint_commit(spoint)
 
                     if form.cleaned_data['cancelmethod'] == "0":
                         # Sponsorship canceled, so we need to redirect to sponsorship dashboard
+                        messages.info(request, "Canceled and removed sponsor {}".format(sponsorname))
                         return HttpResponseRedirect("../../")
                     else:
                         # Sponsorship not actually canceled, so redirect back to sponsor
