@@ -1303,7 +1303,6 @@ def feedback_conference(request, confname):
         form = ConferenceFeedbackForm(questions=questions, responses=responses)
 
     return render_conference_response(request, conference, 'feedback', 'confreg/feedback_conference.html', {
-        'session': session,
         'form': form,
     })
 
